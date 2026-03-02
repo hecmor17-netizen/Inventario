@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inventario Pro - Héctor Moreno</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    
+    <style>
+        :root { --primary: #1e293b; --whatsapp: #25D366; --bg: #f1f5f9; }
+        body { font-family: 'Courier New', monospace; background: var(--bg); padding: 10px; margin: 0; }
+        .container { max-width: 400px; margin: auto; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+
+        /* Área de carga */
+        .upload-area { border: 2px dashed #cbd5e1; padding: 20px; text-align: center; cursor: pointer; background: #fff; margin-bottom: 10px; font-size: 13px; font-weight: bold; }
+
+        /* TICKET 58mm */
+        .ticket-wrapper { display: flex; justify-content: center; overflow: hidden; margin-top: 10px; }
+        
+        .ticket-preview { 
+            width: 58mm; 
+            background: #fff; 
+            padding: 3mm 1mm;
+            box-sizing: border-box;
+            border: 1px solid #ddd;
+            font-weight: bold; 
+            color: #000;
+        }
+        
+        .header-ticket { text-align: center; border-bottom: 1px dashed #000; margin-bottom: 8px; padding-bottom: 5px; }
+        .header-ticket h2 { margin: 0; font-size: 15px; text-transform: uppercase; font-weight: bold; }
+        .header-ticket p { margin: 2px 0; font-size: 10px; font-weight: bold; }
+
+        .inventory-table { width: 100%; border-collapse: collapse; font-size: 11px; font-weight: bold; }
+        .inventory-table tr { border-bottom: 1px solid #f0f0f0; }
+        .inventory-table td { 
+            padding: 6px 1px; 
+            white-space: nowrap; 
+            overflow: hidden;    
+            text-overflow: clip; 
+            font-weight: bold;
+        }
+        
+        .col-num { width: 22px; text-align: center; border-right: 1px solid #eee; font-weight: bold; }
+        .col-text { padding-left: 4px !important; font-weight: bold; }
+
+        .footer-ticket { 
+            border-top: 1px dashed #000; 
+            margin-top: 8px; 
+            font-size: 11px; 
+            text-align: center; 
+            padding: 8px 1mm 2px 1mm; 
+            font-weight: bold; 
+            line-height: 1.5;
+        }
+
+        .subrayado { text-decoration: underline; }
+
+        /* MARCA DE AGUA / FIRMA */
+        .watermark {
+            font-size: 9px;
+            font-style: italic;
+            color: #444;
+            text-align: center;
+            margin-top: 5px;
+            display: block;
+            border-top: 0.5px solid #eee;
+            padding-top: 3px;
+        }
+
+        #status { text-align:center; font-size: 11px; color: #0284c7; margin: 10px 0; font-weight: bold; }
+
+        /* Botones */
+        .actions { display: grid; gap: 8px; margin-top: 15px; }
+        .btn { padding: 12px; border: none; border-radius: 5px; font-weight: bold; cursor: pointer; color: white; display: none; text-align: center; font-size: 13px; }
+        .btn-print { background: #333; }
+        .btn-wsp { background: var(--whatsapp); }
+
+        #printImageWrapper { display: none; }
+
+        @media print {
+            body { background: white; padding: 0; margin: 0; }
+            .container, .ticket-wrapper, .actions, #status { display: none !important; }
+            #printImageWrapper { display: block !important; width: 58mm; margin: 0; padding: 0; }
+            #printImageWrapper img { width: 100%; display: block; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+        <strong>📁 SUBIR FOTOS DE LISTA</strong>
+        <p style="margin: 5px 0 0; font-size: 11px; font-weight: normal;">Negrita - Línea Única - Firma Héctor M.</p>
+        <input type="file" id="fileInput" accept="image/*" multiple style="display: none;">
+    </div>
+
+    <div id="status"></div>
+
+    <div class="ticket-wrapper">
+        <div class="ticket-preview" id="ticketArea">
+            <div class="header-ticket">
+                <h2>INVENTARIO</h2>
+                <p id="currentDate"></p>
+            </div>
+            <table class="inventory-table" id="inventoryBody">
+                </table>
+            <div class="footer-ticket" id="footer-ticket">
+                </div>
+            <div class="watermark">Creado por Héctor Moreno</div>
+        </div>
+    </div>
+
+    <div class="actions">
+        <button id="btnPrint" class="btn btn-print">🖨️ IMPRIMIR TICKET (58mm)</button>
+        <button id="btnShareImg" class="btn btn-wsp">📲 ENVIAR IMAGEN WSP</button>
+    </div>
+</div>
+
+<div id="printImageWrapper"></div>
+
+<script>
+    const fileInput = document.getElementById('fileInput');
+    const inventoryBody = document.getElementById('inventoryBody');
+    const status = document.getElementById('status');
+    const btnPrint = document.getElementById('btnPrint');
+    const btnShareImg = document.getElementById('btnShareImg');
+    const footer = document.getElementById('footer-ticket');
+    const printImageWrapper = document.getElementById('printImageWrapper');
+
+    let totalItems = 0;
+    const now = new Date();
+    document.getElementById('currentDate').innerText = `FECHA: ${now.toLocaleDateString()} ${now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}`;
+
+    fileInput.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+
+        status.innerText = "⏳ ANALIZANDO IMÁGENES...";
+        inventoryBody.innerHTML = "";
+        totalItems = 0;
+        btnPrint.style.display = "none";
+        btnShareImg.style.display = "none";
+
+        for (const file of files) {
+            await processOCR(file);
+        }
+
+        status.innerText = `✅ ${totalItems} ÍTEMS PROCESADOS`;
+        footer.innerHTML = `<span class="subrayado">TOTAL AUTOS:</span> ${totalItems}<br>-------------------`;
+        
+        btnPrint.style.display = "block";
+        btnShareImg.style.display = "block";
+    });
+
+    async function processOCR(file) {
+        try {
+            const worker = await Tesseract.createWorker('spa');
+            const { data } = await worker.recognize(file);
+            await worker.terminate();
+
+            const sortedLines = data.lines
+                .map(l => ({ text: l.text.trim(), y: l.bbox.y0 }))
+                .filter(l => l.text.length > 1)
+                .sort((a, b) => a.y - b.y);
+
+            sortedLines.forEach(obj => {
+                totalItems++;
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td class="col-num">${totalItems}</td><td class="col-text">${obj.text}</td>`;
+                inventoryBody.appendChild(tr);
+            });
+        } catch (err) { console.error(err); }
+    }
+
+    btnPrint.onclick = async () => {
+        status.innerText = "📸 GENERANDO VISTA DE IMPRESIÓN...";
+        const ticketArea = document.getElementById('ticketArea');
+        const canvas = await html2canvas(ticketArea, { scale: 3, backgroundColor: "#ffffff" });
+        const imgData = canvas.toDataURL('image/png');
+        printImageWrapper.innerHTML = `<img src="${imgData}">`;
+        
+        setTimeout(() => {
+            window.print();
+            status.innerText = `✅ LISTA LISTA PARA ENTREGAR`;
+        }, 500);
+    };
+
+    btnShareImg.onclick = async () => {
+        status.innerText = "📸 GENERANDO IMAGEN PARA WHATSAPP...";
+        const ticketArea = document.getElementById('ticketArea');
+        const canvas = await html2canvas(ticketArea, { scale: 3, backgroundColor: "#ffffff" });
+        
+        canvas.toBlob(async (blob) => {
+            const file = new File([blob], `inventario_autos.png`, { type: 'image/png' });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({ files: [file], title: 'Inventario Autos' });
+                status.innerText = "✅ IMAGEN COMPARTIDA";
+            } else {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = "inventario_autos.png";
+                a.click();
+                status.innerText = "⚠️ IMAGEN DESCARGADA";
+            }
+        }, 'image/png');
+    };
+</script>
+
+</body>
+</html>
